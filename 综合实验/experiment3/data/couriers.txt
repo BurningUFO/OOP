@@ -1,0 +1,2 @@
+# couriers.txt - 快递员信息表
+# 字段: username|name|phone|password|balance

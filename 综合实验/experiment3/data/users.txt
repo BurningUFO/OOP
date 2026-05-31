@@ -1,0 +1,2 @@
+# users.txt - 用户信息表
+# 字段: username|name|phone|password|balance|address

@@ -1,0 +1,2 @@
+# parcels.txt - 快递信息表
+# 字段: id|sendTime|pickupTime|receiveTime|sender|receiver|status|description|itemType|quantity|fee|courier

@@ -1,0 +1,17 @@
+*.exe
+*.o
+*.obj
+*.dll
+*.pdb
+*.ilk
+*.out
+*.log
+
+.vscode/
+build/
+cmake-build-*/
+temp_*/
+tmp_*
+
+server_stdout.txt
+server_stderr.txt
