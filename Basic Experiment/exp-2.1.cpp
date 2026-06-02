@@ -8,6 +8,13 @@
 #include <string>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-2.1.cpp" -o "exp-2.1.exe"
+ * 运行:
+ *   .\exp-2.1.exe
+ */
+
 using namespace std;
 
 /*
@@ -20,7 +27,6 @@ using namespace std;
  * 4. 类的组合：Triangle 的成员 p1、p2、p3 是 Point 对象，不是继承关系，而是“has-a”组合关系。
  * 5. const 成员函数：distanceTo、getArea、getPerimeter 不修改对象状态，因此声明为 const。
  *
- * 线下验收可说明：
  * - 创建 Triangle 时，先构造它的三个 Point 成员，再执行 Triangle 构造函数体。
  * - 析构顺序与构造相反：先执行 Triangle 析构函数体，再析构成员 Point。
  * - 判断全等时使用三边排序后逐一比较，这是 SSS 判定。
@@ -212,7 +218,7 @@ int main() {
         cout << "\n即将离开作用域，观察析构顺序。" << endl;
         pauseForObservation();
     }
-
+    pauseForObservation();
     cout << "\n========== 实验结束 ==========" << endl;
     return 0;
 }

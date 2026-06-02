@@ -3,6 +3,13 @@
 #include <clocale>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-1.cpp" -o "exp-1.exe"
+ * 运行:
+ *   .\exp-1.exe
+ */
+
 using namespace std;
 
 /*
@@ -14,15 +21,18 @@ using namespace std;
  * 3. 引用参数：findMaxArray 使用 int& 返回最大值所在行列，体现“引用是实参别名”。
  * 4. new[] / delete[] 配对：每一行用 new int[cols] 申请，所以释放时必须逐行 delete[]，最后释放指针数组。
  *
- * 线下验收可说明：
+ *
  * - arr 是一个“指针数组”，arr[i] 指向第 i 行的连续 int 空间。
  * - 释放顺序必须和申请层次对应：先释放每一行，再释放保存行指针的数组。
  */
 
-// 1. 动态申请二维数组空间函数
+
+
+
+ // 1. 动态申请二维数组空间函数
 int** allocateArray(int rows, int cols) {
     // 申请主框架：rows 个 int* 类型的指针
-    int** arr = new int*[rows]; 
+    int** arr = new int*[rows];
     for (int i = 0; i < rows; ++i) {
         // 申请具体空间：每个指针指向 cols 个 int 类型的连续空间
         arr[i] = new int[cols]; 

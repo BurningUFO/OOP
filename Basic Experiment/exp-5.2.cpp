@@ -4,6 +4,13 @@
 #include <string>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-5.2.cpp" -o "exp-5.2.exe"
+ * 运行:
+ *   .\exp-5.2.exe
+ */
+
 using namespace std;
 
 /*
@@ -15,7 +22,7 @@ using namespace std;
  * 3. const 成员函数：加减运算和输出都不修改原对象，因此加 const。
  * 4. 返回值对象：运算结果返回新的 Point，不改变参与运算的原始点。
  *
- * 线下验收可说明：
+ *
  * - p1 + p2 本质上会调用 p1.operator+(p2)。
  * - 成员函数版本支持点对象加整数；如果要支持整数加点对象，还需要再写非成员重载。
  */
@@ -74,6 +81,25 @@ int main() {
     Point p1(2, 3);
     Point p2(5, 7);
     Point p3(-1, 4);
+
+    /*
+    // 如果要从键盘输入 p1、p2、p3 的坐标，
+    // 就把上面三行 Point p1/p2/p3 注释掉，再取消注释这一段。
+    int x1, y1;
+    int x2, y2;
+    int x3, y3;
+
+    cout << "\n请输入 p1 的坐标 x y：";
+    cin >> x1 >> y1;
+    cout << "请输入 p2 的坐标 x y：";
+    cin >> x2 >> y2;
+    cout << "请输入 p3 的坐标 x y：";
+    cin >> x3 >> y3;
+
+    Point p1(x1, y1);
+    Point p2(x2, y2);
+    Point p3(x3, y3);
+    */
 
     Point result1 = p1 + p2;
     Point result2 = p2 - p1;

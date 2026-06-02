@@ -5,6 +5,13 @@
 #include <string>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-3.cpp" -o "exp-3.exe"
+ * 运行:
+ *   .\exp-3.exe
+ */
+
 using namespace std;
 
 /*
@@ -17,7 +24,7 @@ using namespace std;
  * 4. 同名函数：各派生类都实现 calcFuelConsumption，但本实验 3 中它不是虚函数，
  *    因此这里主要展示继承和函数隐藏，真正的动态多态在实验 5.1 中对比。
  *
- * 线下验收可说明：
+ * 
  * - Truck 是一种 Car，也是一种 Vehicle，使用继承符合 is-a 关系。
  * - fuelPer100Km 放在 Car 的 protected 中，是为了 Truck 可以复用汽车的百公里油耗字段。
  */

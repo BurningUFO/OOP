@@ -101,6 +101,44 @@ bool TextCodec::containsIgnoreCase(const std::string& text, const std::string& k
     return loweredText.find(loweredKeyword) != std::string::npos;
 }
 
+bool TextCodec::isValidPhone(const std::string& phone) {
+    if (phone.size() < 5 || phone.size() > 20) {
+        return false;
+    }
+    bool hasDigit = false;
+    for (char ch : phone) {
+        unsigned char value = static_cast<unsigned char>(ch);
+        if (std::isdigit(value)) {
+            hasDigit = true;
+        } else if (ch != '+' && ch != '-' && ch != ' ') {
+            return false;
+        }
+    }
+    return hasDigit;
+}
+
+std::string TextCodec::normalizePhone(const std::string& phone) {
+    std::string normalized;
+    for (char ch : phone) {
+        if (ch != '-' && ch != ' ') {
+            normalized.push_back(ch);
+        }
+    }
+    return normalized;
+}
+
+bool TextCodec::isValidPassword(const std::string& password) {
+    return password.size() >= 4 && password.size() <= 32;
+}
+
+bool TextCodec::isValidAmount(double amount) {
+    return std::isfinite(amount) && amount > 0.0 && amount <= 1000000.0;
+}
+
+bool TextCodec::isValidText(const std::string& value, std::size_t maxLength) {
+    return !value.empty() && value.size() <= maxLength;
+}
+
 std::string Clock::now() {
     auto current = std::chrono::system_clock::now();
     std::time_t raw = std::chrono::system_clock::to_time_t(current);
@@ -807,6 +845,21 @@ const Courier* DataStore::findCourier(const std::string& username) const {
     return nullptr;
 }
 
+bool DataStore::accountPhoneExists(const std::string& phone) const {
+    std::string normalizedPhone = TextCodec::normalizePhone(phone);
+    for (const User& user : users_) {
+        if (TextCodec::normalizePhone(user.phone()) == normalizedPhone) {
+            return true;
+        }
+    }
+    for (const Courier& courier : couriers_) {
+        if (TextCodec::normalizePhone(courier.phone()) == normalizedPhone) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Parcel* DataStore::findParcel(const std::string& parcelId) {
     for (Parcel& parcel : parcels_) {
         if (parcel.id() == parcelId) {
@@ -863,9 +916,26 @@ bool LogisticsSystem::registerUser(const std::string& username, const std::strin
         message = "用户信息不能为空。";
         return false;
     }
+    if (!TextCodec::isValidText(username, 32) || !TextCodec::isValidText(name, 32) ||
+        !TextCodec::isValidText(address, 120)) {
+        message = "用户名、姓名或地址长度不合法。";
+        return false;
+    }
+    if (!TextCodec::isValidPhone(phone)) {
+        message = "电话格式不合法，应为 5-20 位数字，可包含 +、- 或空格。";
+        return false;
+    }
+    if (!TextCodec::isValidPassword(password)) {
+        message = "密码长度应为 4-32 位。";
+        return false;
+    }
     if (store_.findUser(username) != nullptr || store_.findCourier(username) != nullptr ||
         store_.findAdmin(username) != nullptr) {
         message = "用户名已存在。";
+        return false;
+    }
+    if (store_.accountPhoneExists(phone)) {
+        message = "手机号已被其他账号绑定。";
         return false;
     }
     store_.addUser(User(username, name, phone, password, 0.0, address));
@@ -917,8 +987,8 @@ bool LogisticsSystem::changeUserPassword(const std::string& username, const std:
         message = "原密码错误。";
         return false;
     }
-    if (newPassword.empty()) {
-        message = "新密码不能为空。";
+    if (!TextCodec::isValidPassword(newPassword)) {
+        message = "新密码长度应为 4-32 位。";
         return false;
     }
     user->changePassword(newPassword);
@@ -936,8 +1006,8 @@ bool LogisticsSystem::rechargeUser(const std::string& username, double amount, s
         message = "用户不存在。";
         return false;
     }
-    if (amount <= 0.0) {
-        message = "充值金额必须大于 0。";
+    if (!TextCodec::isValidAmount(amount)) {
+        message = "充值金额必须大于 0，且不能超过 1000000.00 元。";
         return false;
     }
     user->deposit(amount);
@@ -956,10 +1026,26 @@ bool LogisticsSystem::addCourier(const std::string& username, const std::string&
         message = "快递员信息不能为空。";
         return false;
     }
+    if (!TextCodec::isValidText(username, 32) || !TextCodec::isValidText(name, 32)) {
+        message = "快递员用户名或姓名长度不合法。";
+        return false;
+    }
+    if (!TextCodec::isValidPhone(phone)) {
+        message = "快递员电话格式不合法。";
+        return false;
+    }
+    if (!TextCodec::isValidPassword(password)) {
+        message = "快递员密码长度应为 4-32 位。";
+        return false;
+    }
     // 三种身份共用用户名命名空间，避免同一用户名既是用户又是快递员造成权限混乱。
     if (store_.findUser(username) != nullptr || store_.findCourier(username) != nullptr ||
         store_.findAdmin(username) != nullptr) {
         message = "用户名已存在。";
+        return false;
+    }
+    if (store_.accountPhoneExists(phone)) {
+        message = "手机号已被其他账号绑定。";
         return false;
     }
     store_.addCourier(Courier(username, name, phone, password, 0.0));
@@ -1015,8 +1101,8 @@ bool LogisticsSystem::sendParcel(const std::string& sender, const std::string& r
         message = "收件人不存在。";
         return false;
     }
-    if (description.empty() || quantity <= 0.0) {
-        message = "物品描述不能为空，重量/本数必须大于 0。";
+    if (!TextCodec::isValidText(description, 120) || !TextCodec::isValidAmount(quantity)) {
+        message = "物品描述不能为空且不超过 120 个字符，重量/本数必须大于 0 且不超过 1000000。";
         return false;
     }
     // 图书按“本”计费，不能出现 1.5 本，所以这里要求整数。
@@ -1343,6 +1429,7 @@ void ConsoleApp::printParcels(const std::vector<Parcel>& parcels) const {
         std::cout << "暂无快递记录。\n";
         return;
     }
+    std::cout << "单号 | 发件人 | 收件人 | 快递员 | 状态 | 类型 | 数量/重量 | 费用 | 发件时间 | 揽收时间 | 签收时间 | 描述\n";
     for (const Parcel& parcel : parcels) {
         printParcel(parcel);
     }
@@ -1354,6 +1441,11 @@ void ConsoleApp::registerUser() {
     std::string name = readLine("请输入姓名：");
     std::string phone = readLine("请输入电话：");
     std::string password = readLine("请输入密码：");
+    std::string confirmPassword = readLine("请再次输入密码：");
+    if (password != confirmPassword) {
+        std::cout << "[失败] 两次输入的密码不一致。\n";
+        return;
+    }
     std::string address = readLine("请输入地址：");
     std::string message;
     std::cout << (system_.registerUser(username, name, phone, password, address, message) ? "[成功] " : "[失败] ")
@@ -1419,6 +1511,11 @@ void ConsoleApp::userMenu(const std::string& username) {
         if (choice == 1) {
             std::string oldPassword = readLine("请输入原密码：");
             std::string newPassword = readLine("请输入新密码：");
+            std::string confirmPassword = readLine("请再次输入新密码：");
+            if (newPassword != confirmPassword) {
+                std::cout << "[失败] 两次输入的新密码不一致。\n";
+                continue;
+            }
             std::cout << (system_.changeUserPassword(username, oldPassword, newPassword, message) ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 2) {
@@ -1443,7 +1540,18 @@ void ConsoleApp::userMenu(const std::string& username) {
         } else if (choice == 5) {
             printParcels(system_.pendingSignParcelsFor(username));
         } else if (choice == 6) {
-            std::cout << (system_.signParcels(username, readIds("请输入要签收的快递单号，多个单号用空格分隔："), message)
+            std::vector<std::string> ids = readIds("请输入要签收的快递单号，多个单号用空格分隔：");
+            if (!ids.empty()) {
+                std::cout << "将签收以下快递：";
+                for (const std::string& id : ids) {
+                    std::cout << id << ' ';
+                }
+                if (readLine("\n确认签收？(Y/N)：") != "Y") {
+                    std::cout << "已取消签收。\n";
+                    continue;
+                }
+            }
+            std::cout << (system_.signParcels(username, ids, message)
                               ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 7) {
@@ -1476,7 +1584,18 @@ void ConsoleApp::courierMenu(const std::string& username) {
         } else if (choice == 2) {
             printParcels(system_.pendingPickupParcelsForCourier(username));
         } else if (choice == 3) {
-            std::cout << (system_.pickupParcels(username, readIds("请输入要揽收的快递单号，多个单号用空格分隔："), message)
+            std::vector<std::string> ids = readIds("请输入要揽收的快递单号，多个单号用空格分隔：");
+            if (!ids.empty()) {
+                std::cout << "将揽收以下快递：";
+                for (const std::string& id : ids) {
+                    std::cout << id << ' ';
+                }
+                if (readLine("\n确认揽收？(Y/N)：") != "Y") {
+                    std::cout << "已取消揽收。\n";
+                    continue;
+                }
+            }
+            std::cout << (system_.pickupParcels(username, ids, message)
                               ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 4) {
@@ -1510,6 +1629,11 @@ void ConsoleApp::adminMenu(const std::string& username) {
             std::string name = readLine("请输入快递员姓名：");
             std::string phone = readLine("请输入快递员电话：");
             std::string password = readLine("请输入快递员初始密码：");
+            std::string confirmPassword = readLine("请再次输入初始密码：");
+            if (password != confirmPassword) {
+                std::cout << "[失败] 两次输入的密码不一致。\n";
+                continue;
+            }
             std::cout << (system_.addCourier(courierUsername, name, phone, password, message) ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 2) {
@@ -1522,6 +1646,7 @@ void ConsoleApp::adminMenu(const std::string& username) {
             std::cout << (system_.assignCourier(parcelId, courierUsername, message) ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 4) {
+            std::cout << "用户名 | 姓名 | 电话 | 余额 | 地址\n";
             for (const User& user : system_.users()) {
                 std::cout << "用户名：" << user.username()
                           << " | 姓名：" << user.name()

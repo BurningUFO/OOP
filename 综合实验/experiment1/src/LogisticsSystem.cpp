@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <cmath>
 #include <cctype>
 #include <sstream>
 #ifdef _WIN32
@@ -99,6 +100,44 @@ bool TextCodec::containsIgnoreCase(const std::string& text, const std::string& k
         loweredKeyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
     return loweredText.find(loweredKeyword) != std::string::npos;
+}
+
+bool TextCodec::isValidPhone(const std::string& phone) {
+    if (phone.size() < 5 || phone.size() > 20) {
+        return false;
+    }
+    bool hasDigit = false;
+    for (char ch : phone) {
+        unsigned char value = static_cast<unsigned char>(ch);
+        if (std::isdigit(value)) {
+            hasDigit = true;
+        } else if (ch != '+' && ch != '-' && ch != ' ') {
+            return false;
+        }
+    }
+    return hasDigit;
+}
+
+std::string TextCodec::normalizePhone(const std::string& phone) {
+    std::string normalized;
+    for (char ch : phone) {
+        if (ch != '-' && ch != ' ') {
+            normalized.push_back(ch);
+        }
+    }
+    return normalized;
+}
+
+bool TextCodec::isValidPassword(const std::string& password) {
+    return password.size() >= 4 && password.size() <= 32;
+}
+
+bool TextCodec::isValidAmount(double amount) {
+    return std::isfinite(amount) && amount > 0.0 && amount <= 1000000.0;
+}
+
+bool TextCodec::isValidText(const std::string& value, std::size_t maxLength) {
+    return !value.empty() && value.size() <= maxLength;
 }
 
 std::string Clock::now() {
@@ -537,6 +576,16 @@ const User* DataStore::findUser(const std::string& username) const {
     return nullptr;
 }
 
+const User* DataStore::findUserByPhone(const std::string& phone) const {
+    std::string normalizedPhone = TextCodec::normalizePhone(phone);
+    for (const User& user : users_) {
+        if (TextCodec::normalizePhone(user.phone()) == normalizedPhone) {
+            return &user;
+        }
+    }
+    return nullptr;
+}
+
 Admin* DataStore::findAdmin(const std::string& username) {
     for (Admin& admin : admins_) {
         if (admin.username() == username) {
@@ -589,9 +638,26 @@ bool LogisticsSystem::registerUser(const std::string& username, const std::strin
         message = "注册信息不能为空。";
         return false;
     }
+    if (!TextCodec::isValidText(username, 32) || !TextCodec::isValidText(name, 32) ||
+        !TextCodec::isValidText(address, 120)) {
+        message = "用户名、姓名或地址长度不合法。";
+        return false;
+    }
+    if (!TextCodec::isValidPhone(phone)) {
+        message = "电话格式不合法，应为 5-20 位数字，可包含 +、- 或空格。";
+        return false;
+    }
+    if (!TextCodec::isValidPassword(password)) {
+        message = "密码长度应为 4-32 位。";
+        return false;
+    }
     // 用户名是登录身份的唯一标识，普通用户和管理员之间也不能重名。
     if (store_.findUser(username) != nullptr || store_.findAdmin(username) != nullptr) {
         message = "用户名已存在。";
+        return false;
+    }
+    if (store_.findUserByPhone(phone) != nullptr) {
+        message = "手机号已被其他用户绑定。";
         return false;
     }
     // 新用户初始余额为 0，登录后可自行充值。
@@ -633,8 +699,8 @@ bool LogisticsSystem::changePassword(const std::string& username, const std::str
         message = "原密码错误。";
         return false;
     }
-    if (newPassword.empty()) {
-        message = "新密码不能为空。";
+    if (!TextCodec::isValidPassword(newPassword)) {
+        message = "新密码长度应为 4-32 位。";
         return false;
     }
     // 所有校验通过后才保存新密码。
@@ -653,8 +719,8 @@ bool LogisticsSystem::recharge(const std::string& username, double amount, std::
         message = "用户不存在。";
         return false;
     }
-    if (amount <= 0.0) {
-        message = "充值金额必须大于 0。";
+    if (!TextCodec::isValidAmount(amount)) {
+        message = "充值金额必须大于 0，且不能超过 1000000.00 元。";
         return false;
     }
     user->deposit(amount);
@@ -691,8 +757,8 @@ bool LogisticsSystem::sendParcel(const std::string& sender, const std::string& r
         message = "收件人不存在。";
         return false;
     }
-    if (description.empty()) {
-        message = "物品描述不能为空。";
+    if (!TextCodec::isValidText(description, 120)) {
+        message = "物品描述不能为空，且不能超过 120 个字符。";
         return false;
     }
     // 题目一费用固定为 15 元，题目二开始才按物品类型多态计费。
@@ -858,6 +924,7 @@ void ConsoleApp::printParcels(const std::vector<Parcel>& parcels) const {
         std::cout << "暂无快递记录。\n";
         return;
     }
+    std::cout << "单号 | 发件人 | 收件人 | 寄送时间 | 签收时间 | 状态 | 描述\n";
     for (const Parcel& parcel : parcels) {
         printParcel(parcel);
     }
@@ -895,6 +962,11 @@ void ConsoleApp::userMenu(const std::string& username) {
         if (choice == 1) {
             std::string oldPassword = readLine("请输入原密码：");
             std::string newPassword = readLine("请输入新密码：");
+            std::string confirmPassword = readLine("请再次输入新密码：");
+            if (newPassword != confirmPassword) {
+                std::cout << "[失败] 两次输入的新密码不一致。\n";
+                continue;
+            }
             std::cout << (system_.changePassword(username, oldPassword, newPassword, message) ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 2) {
@@ -923,6 +995,16 @@ void ConsoleApp::userMenu(const std::string& username) {
             while (input >> id) {
                 ids.push_back(id);
             }
+            if (!ids.empty()) {
+                std::cout << "将签收以下快递：";
+                for (const std::string& selectedId : ids) {
+                    std::cout << selectedId << ' ';
+                }
+                if (readLine("\n确认签收？(Y/N)：") != "Y") {
+                    std::cout << "已取消签收。\n";
+                    continue;
+                }
+            }
             std::cout << (system_.signParcels(username, ids, message) ? "[成功] " : "[失败] ")
                       << message << '\n';
         } else if (choice == 7) {
@@ -949,6 +1031,7 @@ void ConsoleApp::adminMenu(const std::string& username) {
                   << "0. 退出登录\n";
         int choice = readChoice("请选择：");
         if (choice == 1) {
+            std::cout << "用户名 | 姓名 | 电话 | 余额 | 地址\n";
             for (const User& user : system_.users()) {
                 std::cout << "用户名：" << user.username()
                           << " | 姓名：" << user.name()
@@ -978,6 +1061,11 @@ void ConsoleApp::registerUser() {
     std::string name = readLine("请输入姓名：");
     std::string phone = readLine("请输入电话：");
     std::string password = readLine("请输入密码：");
+    std::string confirmPassword = readLine("请再次输入密码：");
+    if (password != confirmPassword) {
+        std::cout << "[失败] 两次输入的密码不一致。\n";
+        return;
+    }
     std::string address = readLine("请输入地址：");
     std::string message;
     std::cout << (system_.registerUser(username, name, phone, password, address, message) ? "[成功] " : "[失败] ")

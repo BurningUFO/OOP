@@ -3,7 +3,10 @@
 
 #include "../common/Protocol.hpp"
 
+#include <cstddef>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -56,6 +59,21 @@ public:
 
     /** 对用户输入筛选条件执行大小写不敏感的子串匹配。 */
     static bool containsIgnoreCase(const std::string& text, const std::string& keyword);
+
+    /** 校验手机号或联系电话的长度和字符范围。 */
+    static bool isValidPhone(const std::string& phone);
+
+    /** 去除手机号中的空格和连字符，用于账号唯一性比较。 */
+    static std::string normalizePhone(const std::string& phone);
+
+    /** 校验密码最低复杂度，避免空密码和过短密码。 */
+    static bool isValidPassword(const std::string& password);
+
+    /** 校验金额或计费参数为有限正数且不超过业务上限。 */
+    static bool isValidAmount(double amount);
+
+    /** 校验普通文本字段非空且不超过最大长度。 */
+    static bool isValidText(const std::string& value, std::size_t maxLength);
 };
 
 /**
@@ -467,6 +485,9 @@ public:
     /** 按用户名查找只读快递员。 */
     const Courier* findCourier(const std::string& username) const;
 
+    /** 检查普通用户和快递员账号中是否已有相同手机号。 */
+    bool accountPhoneExists(const std::string& phone) const;
+
     /** 按单号查找可修改的快递。 */
     Parcel* findParcel(const std::string& parcelId);
 
@@ -496,12 +517,46 @@ public:
 };
 
 /**
+ * 服务端保存的登录会话。
+ */
+class SessionRecord {
+private:
+    /** 会话绑定的身份。 */
+    std::string role_;
+
+    /** 会话绑定的用户名。 */
+    std::string username_;
+
+public:
+    /** 创建空会话记录。 */
+    SessionRecord();
+
+    /** 创建完整会话记录。 */
+    SessionRecord(const std::string& role, const std::string& username);
+
+    /** 返回会话身份。 */
+    const std::string& role() const;
+
+    /** 返回会话用户名。 */
+    const std::string& username() const;
+};
+
+/**
  * 对协议动作开放的物流业务规则层。
  */
 class LogisticsService {
 private:
     /** 持久化业务数据。 */
     DataStore store_;
+
+    /** 保护服务端共享数据和会话表的互斥锁。 */
+    mutable std::mutex mutex_;
+
+    /** 服务端生成并维护的 sessionId 到登录身份的映射。 */
+    std::map<std::string, SessionRecord> sessions_;
+
+    /** 会话序号，用于生成可追踪且不重复的 sessionId。 */
+    int nextSessionSerial_;
 
     /** 返回可修改的默认管理员。 */
     Admin* defaultAdmin();
@@ -514,6 +569,13 @@ private:
     bool verifyRole(const std::string& role, const std::string& username,
                     const std::string& password, std::string& error) const;
 
+    /** 创建新的服务端会话标识。 */
+    std::string createSessionId(const std::string& role, const std::string& username);
+
+    /** 按 sessionId 校验当前请求身份。 */
+    bool verifySession(const std::string& requiredRole, const ProtocolMessage& request,
+                       std::string& username, std::string& error) const;
+
     /** 处理协议中的用户注册请求。 */
     ProtocolMessage handleRegisterUser(const ProtocolMessage& request);
 
@@ -521,7 +583,7 @@ private:
     ProtocolMessage handleAddCourier(const ProtocolMessage& request);
 
     /** 处理登录请求。 */
-    ProtocolMessage handleLogin(const ProtocolMessage& request) const;
+    ProtocolMessage handleLogin(const ProtocolMessage& request);
 
     /** 处理寄件请求。 */
     ProtocolMessage handleSendParcel(const ProtocolMessage& request);
@@ -567,6 +629,9 @@ private:
 
     /** 处理快递签收请求。 */
     ProtocolMessage handleSignParcel(const ProtocolMessage& request);
+
+    /** 处理退出登录请求。 */
+    ProtocolMessage handleLogout(const ProtocolMessage& request);
 
 public:
     /** 使用数据目录创建业务服务。 */

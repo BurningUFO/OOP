@@ -4,6 +4,13 @@
 #include <string>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-5.1.cpp" -o "exp-5.1.exe"
+ * 运行:
+ *   .\exp-5.1.exe
+ */
+
 using namespace std;
 
 /*
@@ -16,7 +23,7 @@ using namespace std;
  * 4. override：显式标记派生类重写虚函数，编译器能检查函数签名是否正确。
  * 5. 虚析构函数：多态基类通常应写 virtual 析构函数，避免通过基类指针删除派生对象时析构不完整。
  *
- * 线下验收可说明：
+ * 
  * - 多态成立条件：基类虚函数 + 派生类重写 + 通过基类指针或引用调用。
  * - 纯虚函数把 Vehicle 变成抽象接口，强制具体交通工具提供自己的油耗计算。
  */

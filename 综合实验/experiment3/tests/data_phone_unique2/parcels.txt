@@ -1,0 +1,3 @@
+# parcels.txt - 快递信息表
+# 字段: id|sendTime|pickupTime|receiveTime|sender|receiver|status|description|itemType|quantity|fee|courier
+E320260601000001|2026-06-01 11:32:55|2026-06-01 11:32:55|2026-06-01 11:32:55|alice|bob|SIGNED|normal parcel|NORMAL|2.00|10.00|carl

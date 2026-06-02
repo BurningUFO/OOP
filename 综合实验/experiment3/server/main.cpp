@@ -6,11 +6,11 @@
 /*
  * 实验三服务端入口：
  * 默认监听 5050 端口，也可以用命令行指定：
- * .\server.exe 5051 10 tests\data_basic
+ * .\server.exe 5051 20 tests\data_basic
  *
  * 参数含义：
  * argv[1] = 端口；
- * argv[2] = 最大连接数，0 表示不限制，测试时用 10 让服务端自动退出；
+ * argv[2] = 最大连接数，0 表示不限制，测试时可指定 20 让服务端自动退出；
  * argv[3] = 数据目录。
  */
 int main(int argc, char* argv[]) {

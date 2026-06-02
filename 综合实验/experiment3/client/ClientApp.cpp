@@ -22,17 +22,20 @@ namespace experiment3 {
 
 Session::Session() = default;
 
-void Session::login(const std::string& role, const std::string& username, const std::string& password) {
-    // 客户端保存密码是为了后续请求自动附带认证字段；教学实验中这样简化交互。
+void Session::login(const std::string& role, const std::string& username,
+                    const std::string& password, const std::string& sessionId) {
+    // 客户端主要保存 sessionId；密码仅作兼容旧认证字段的教学实验简化。
     role_ = role;
     username_ = username;
     password_ = password;
+    sessionId_ = sessionId;
 }
 
 void Session::logout() {
     role_.clear();
     username_.clear();
     password_.clear();
+    sessionId_.clear();
 }
 
 bool Session::loggedIn() const {
@@ -49,6 +52,10 @@ const std::string& Session::username() const {
 
 const std::string& Session::password() const {
     return password_;
+}
+
+const std::string& Session::sessionId() const {
+    return sessionId_;
 }
 
 ClientApplication::ClientApplication(const std::string& host, int port) : client_(host, port) {}
@@ -94,11 +101,12 @@ ProtocolMessage ClientApplication::send(const ProtocolMessage& request) const {
 }
 
 void ClientApplication::attachAuth(ProtocolMessage& request) const {
-    // 统一附加认证字段，避免每个菜单函数重复写 authUser/authPassword。
-    // 真实权限判断仍在服务端 verifyRole() 中完成。
+    // 统一附加认证字段，避免每个菜单函数重复写 sessionId/authUser/authPassword。
+    // 真实权限判断仍在服务端 verifySession() 中完成。
     request.setField("authRole", session_.role());
     request.setField("authUser", session_.username());
     request.setField("authPassword", session_.password());
+    request.setField("sessionId", session_.sessionId());
 }
 
 void ClientApplication::printResponse(const ProtocolMessage& response) const {
@@ -135,7 +143,12 @@ void ClientApplication::registerUser() {
     request.setField("name", readLine("请输入姓名："));
     request.setField("phone", readLine("请输入电话："));
     request.setField("password", readLine("请输入密码："));
+    request.setField("confirmPassword", readLine("请再次输入密码："));
     request.setField("address", readLine("请输入地址："));
+    if (request.field("password") != request.field("confirmPassword")) {
+        std::cout << "[失败] 两次输入的密码不一致。\n";
+        return;
+    }
     printResponse(send(request));
 }
 
@@ -164,7 +177,7 @@ void ClientApplication::login() {
     ProtocolMessage response = send(request);
     printResponse(response);
     if (response.action() == "OK") {
-        session_.login(role, username, password);
+        session_.login(role, username, password, response.field("sessionId"));
     }
 }
 
@@ -180,6 +193,11 @@ void ClientApplication::addCourier() {
     request.setField("name", readLine("请输入快递员姓名："));
     request.setField("phone", readLine("请输入快递员电话："));
     request.setField("password", readLine("请输入快递员初始密码："));
+    request.setField("confirmPassword", readLine("请再次输入初始密码："));
+    if (request.field("password") != request.field("confirmPassword")) {
+        std::cout << "[失败] 两次输入的密码不一致。\n";
+        return;
+    }
     printResponse(send(request));
 }
 
@@ -241,12 +259,17 @@ void ClientApplication::changePassword() {
     attachAuth(request);
     request.setField("oldPassword", readLine("请输入原密码："));
     request.setField("newPassword", readLine("请输入新密码："));
+    request.setField("confirmPassword", readLine("请再次输入新密码："));
+    if (request.field("newPassword") != request.field("confirmPassword")) {
+        std::cout << "[失败] 两次输入的新密码不一致。\n";
+        return;
+    }
     printResponse(send(request));
 }
 
 void ClientApplication::queryBalance() {
-    if (session_.role() != "USER" && session_.role() != "COURIER") {
-        std::cout << "请先以用户或快递员身份登录。\n";
+    if (session_.role() != "USER" && session_.role() != "COURIER" && session_.role() != "ADMIN") {
+        std::cout << "请先以用户、快递员或管理员身份登录。\n";
         return;
     }
     ProtocolMessage request("QUERY_BALANCE");
@@ -431,6 +454,11 @@ int ClientApplication::run() {
         } else if (choice == 16) {
             adminListData();
         } else if (choice == 17) {
+            if (session_.loggedIn()) {
+                ProtocolMessage request("LOGOUT");
+                attachAuth(request);
+                printResponse(send(request));
+            }
             session_.logout();
         } else if (choice == 0) {
             running = false;

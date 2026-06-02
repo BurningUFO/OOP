@@ -15,9 +15,10 @@ namespace experiment3 {
  * - ProtocolCodec：负责把对象编码成一行文本，或从文本解码回对象；
  * - SocketRuntime/TcpSocket/TcpServer/TcpClient：封装底层 socket API。
  *
- * 协议格式：
+ * 应用层负载格式：
  * 请求：ACTION|key=value|key=value
  * 响应：OK|message=... 或 ERR|code=...|message=...
+ * TCP 传输时在负载前追加 4 字节网络序长度，避免粘包和拆包。
  *
  * 验收重点：
  * 客户端不直接操作数据文件，只把请求发给服务端；
@@ -143,6 +144,12 @@ public:
 
     /** 接收一行文本，不包含末尾换行。 */
     bool receiveLine(std::string& line) const;
+
+    /** 使用 4 字节网络序长度前缀发送一条完整消息。 */
+    bool sendMessage(const std::string& payload) const;
+
+    /** 使用 4 字节网络序长度前缀接收一条完整消息。 */
+    bool receiveMessage(std::string& payload) const;
 
     /** 如果 socket 已打开则关闭。 */
     void close();

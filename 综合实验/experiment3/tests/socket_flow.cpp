@@ -7,7 +7,7 @@
  * 实验三网络流程测试：
  * 该测试是真 TCP 请求，不直接调用服务端业务函数。
  * 测试前需要先启动：
- * .\server.exe 5051 10 tests\data_basic
+ * .\server.exe 5051 20 tests\data_basic
  *
  * 覆盖流程：注册用户 -> 添加快递员 -> 充值 -> 发件 -> 分配 -> 揽收 -> 查看未签收 -> 签收。
  */
@@ -36,6 +36,28 @@ private:
         return true;
     }
 
+    bool sendExpectError(const experiment3::ProtocolMessage& request,
+                         const std::string& code) const {
+        std::string responseLine;
+        std::string error;
+        if (!client_.request(experiment3::ProtocolCodec::encode(request), responseLine, error)) {
+            std::cout << "request failed: " << error << '\n';
+            return false;
+        }
+        experiment3::ProtocolMessage response;
+        if (!experiment3::ProtocolCodec::decode(responseLine, response, error)) {
+            std::cout << "decode failed: " << error << '\n';
+            return false;
+        }
+        if (response.action() != "ERR" || response.field("code") != code) {
+            std::cout << "expected error " << code << ", got "
+                      << response.action() << " " << response.field("code")
+                      << " " << response.field("message") << '\n';
+            return false;
+        }
+        return true;
+    }
+
 public:
     SocketFlowTest(const std::string& host, int port) : client_(host, port) {}
 
@@ -54,6 +76,18 @@ public:
         registerAlice.setField("password", "pass1");
         registerAlice.setField("address", "Address A");
         if (!sendExpectOk(registerAlice, response)) {
+            return 1;
+        }
+        if (!sendExpectError(registerAlice, "BAD_REQUEST")) {
+            return 1;
+        }
+        experiment3::ProtocolMessage duplicatePhone("REGISTER_USER");
+        duplicatePhone.setField("username", "samephone");
+        duplicatePhone.setField("name", "SamePhone");
+        duplicatePhone.setField("phone", "100-01");
+        duplicatePhone.setField("password", "pass1");
+        duplicatePhone.setField("address", "Address X");
+        if (!sendExpectError(duplicatePhone, "BAD_REQUEST")) {
             return 1;
         }
         experiment3::ProtocolMessage registerBob("REGISTER_USER");
@@ -75,16 +109,33 @@ public:
         if (!sendExpectOk(addCourier, response)) {
             return 1;
         }
+        experiment3::ProtocolMessage courierDuplicatePhone("ADD_COURIER");
+        courierDuplicatePhone.setField("authUser", "admin");
+        courierDuplicatePhone.setField("authPassword", "admin123");
+        courierDuplicatePhone.setField("username", "sharedphone");
+        courierDuplicatePhone.setField("name", "SharedPhone");
+        courierDuplicatePhone.setField("phone", "100-01");
+        courierDuplicatePhone.setField("password", "pass4");
+        if (!sendExpectError(courierDuplicatePhone, "BAD_REQUEST")) {
+            return 1;
+        }
+        experiment3::ProtocolMessage loginAlice("LOGIN");
+        loginAlice.setField("role", "USER");
+        loginAlice.setField("username", "alice");
+        loginAlice.setField("password", "pass1");
+        if (!sendExpectOk(loginAlice, response) || response.field("sessionId").empty()) {
+            std::cout << "login did not return session\n";
+            return 1;
+        }
+        std::string aliceSession = response.field("sessionId");
         experiment3::ProtocolMessage recharge("RECHARGE_USER");
-        recharge.setField("authUser", "alice");
-        recharge.setField("authPassword", "pass1");
+        recharge.setField("sessionId", aliceSession);
         recharge.setField("amount", "100");
         if (!sendExpectOk(recharge, response)) {
             return 1;
         }
         experiment3::ProtocolMessage sendParcel("SEND_PARCEL");
-        sendParcel.setField("authUser", "alice");
-        sendParcel.setField("authPassword", "pass1");
+        sendParcel.setField("sessionId", aliceSession);
         sendParcel.setField("receiver", "bob");
         sendParcel.setField("description", "normal parcel");
         sendParcel.setField("type", "NORMAL");
@@ -93,40 +144,68 @@ public:
             return 1;
         }
         std::string parcelId = response.field("parcelId");
+        experiment3::ProtocolMessage loginAdmin("LOGIN");
+        loginAdmin.setField("role", "ADMIN");
+        loginAdmin.setField("username", "admin");
+        loginAdmin.setField("password", "admin123");
+        if (!sendExpectOk(loginAdmin, response) || response.field("sessionId").empty()) {
+            std::cout << "admin login did not return session\n";
+            return 1;
+        }
+        std::string adminSession = response.field("sessionId");
         experiment3::ProtocolMessage assign("ASSIGN_COURIER");
-        assign.setField("authUser", "admin");
-        assign.setField("authPassword", "admin123");
+        assign.setField("sessionId", adminSession);
         assign.setField("parcelId", parcelId);
         assign.setField("courier", "carl");
         if (!sendExpectOk(assign, response)) {
             return 1;
         }
+        experiment3::ProtocolMessage loginCourier("LOGIN");
+        loginCourier.setField("role", "COURIER");
+        loginCourier.setField("username", "carl");
+        loginCourier.setField("password", "pass3");
+        if (!sendExpectOk(loginCourier, response) || response.field("sessionId").empty()) {
+            std::cout << "courier login did not return session\n";
+            return 1;
+        }
+        std::string courierSession = response.field("sessionId");
         experiment3::ProtocolMessage listPickup("LIST_PENDING_PICKUP");
-        listPickup.setField("authUser", "carl");
-        listPickup.setField("authPassword", "pass3");
+        listPickup.setField("sessionId", courierSession);
         if (!sendExpectOk(listPickup, response) || response.field("count") != "1") {
             std::cout << "pending pickup list mismatch\n";
             return 1;
         }
         experiment3::ProtocolMessage pickup("COURIER_PICKUP");
-        pickup.setField("authUser", "carl");
-        pickup.setField("authPassword", "pass3");
+        pickup.setField("sessionId", courierSession);
         pickup.setField("parcelId", parcelId);
         if (!sendExpectOk(pickup, response)) {
             return 1;
         }
+        if (!sendExpectError(pickup, "INVALID_STATE")) {
+            return 1;
+        }
+        experiment3::ProtocolMessage loginBob("LOGIN");
+        loginBob.setField("role", "USER");
+        loginBob.setField("username", "bob");
+        loginBob.setField("password", "pass2");
+        if (!sendExpectOk(loginBob, response) || response.field("sessionId").empty()) {
+            std::cout << "bob login did not return session\n";
+            return 1;
+        }
+        std::string bobSession = response.field("sessionId");
         experiment3::ProtocolMessage listUnsigned("LIST_UNSIGNED");
-        listUnsigned.setField("authUser", "bob");
-        listUnsigned.setField("authPassword", "pass2");
+        listUnsigned.setField("sessionId", bobSession);
         if (!sendExpectOk(listUnsigned, response) || response.field("count") != "1") {
             std::cout << "unsigned list mismatch\n";
             return 1;
         }
         experiment3::ProtocolMessage sign("SIGN_PARCEL");
-        sign.setField("authUser", "bob");
-        sign.setField("authPassword", "pass2");
+        sign.setField("sessionId", bobSession);
         sign.setField("parcelId", parcelId);
         if (!sendExpectOk(sign, response)) {
+            return 1;
+        }
+        if (!sendExpectError(sign, "INVALID_STATE")) {
             return 1;
         }
         std::cout << "experiment3 network flow passed, parcel=" << parcelId << '\n';

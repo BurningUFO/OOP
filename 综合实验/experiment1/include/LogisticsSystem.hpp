@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <cstddef>
 
 namespace experiment1 {
 
@@ -17,7 +18,7 @@ namespace experiment1 {
  * - 文件流：DataStore 使用文本文件长期保存用户、管理员和快递数据。
  * - 函数重构：菜单交互、业务规则、文件读写分成 ConsoleApp、LogisticsSystem、DataStore。
  *
- * 验收讲解主线：
+ *
  * ConsoleApp 负责界面输入输出；
  * LogisticsSystem 负责注册、登录、扣费、签收等业务规则；
  * DataStore 负责 load/save；
@@ -57,6 +58,21 @@ public:
 
     /** 对用户输入的筛选条件执行大小写不敏感的子串匹配。 */
     static bool containsIgnoreCase(const std::string& text, const std::string& keyword);
+
+    /** 校验手机号或联系电话的长度和字符范围。 */
+    static bool isValidPhone(const std::string& phone);
+
+    /** 去除手机号中的空格和连字符，用于账号唯一性比较。 */
+    static std::string normalizePhone(const std::string& phone);
+
+    /** 校验密码最低复杂度，避免空密码和过短密码。 */
+    static bool isValidPassword(const std::string& password);
+
+    /** 校验金额为有限、正数且不超过业务上限。 */
+    static bool isValidAmount(double amount);
+
+    /** 校验普通文本字段非空且不超过最大长度。 */
+    static bool isValidText(const std::string& value, std::size_t maxLength);
 };
 
 /**
@@ -360,6 +376,9 @@ public:
 
     /** 按用户名查找只读普通用户。 */
     const User* findUser(const std::string& username) const;
+
+    /** 按手机号查找只读普通用户，用于账号手机号唯一性校验。 */
+    const User* findUserByPhone(const std::string& phone) const;
 
     /** 按用户名查找可修改的管理员。 */
     Admin* findAdmin(const std::string& username);

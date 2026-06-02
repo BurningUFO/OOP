@@ -154,11 +154,11 @@ g++ -std=c++17 -Wall -Wextra -pedantic tests\basic_flow.cpp src\LogisticsSystem.
 ```powershell
 cd experiment3
 g++ -std=c++17 -Wall -Wextra -pedantic tests\socket_flow.cpp common\*.cpp -Icommon -lws2_32 -o tests\socket_flow.exe
-.\server.exe 5051 10 tests\data_basic
+.\server.exe 5051 20 tests\data_basic
 .\tests\socket_flow.exe
 ```
 
-网络测试中服务端会在处理 10 个连接后退出。
+网络测试中服务端会在处理指定数量的连接后退出。测试前可清理 `tests\data_basic` 下的数据文件，避免历史数据影响重复注册用例。
 
 ## 已实现功能清单
 
@@ -169,6 +169,8 @@ g++ -std=c++17 -Wall -Wextra -pedantic tests\socket_flow.cpp common\*.cpp -Icomm
 - 使用类封装数据和行为。
 - 题目二、三使用物品继承体系和虚函数 `getPrice() const`。
 - 题目三使用真实 TCP socket 进行客户端/服务端通信。
+- 题目三协议使用 4 字节网络序长度前缀传输文本负载，避免 TCP 粘包/拆包；登录成功后服务端返回 `sessionId`，后续请求携带会话标识。
+- 题目三服务端在常规运行模式下为客户端连接创建处理线程，并用互斥锁保护用户余额、快递状态、快递员分账、会话表和文件写入。
 - 快递查询支持大小写不敏感的模糊匹配，可输入部分用户名、部分单号、时间片段或综合关键词。
 - 未使用友元函数。
 - 除 `main` 和测试 `main` 外，未发现非类成员函数。
@@ -178,5 +180,4 @@ g++ -std=c++17 -Wall -Wextra -pedantic tests\socket_flow.cpp common\*.cpp -Icomm
 - 密码以明文保存在文本文件中，仅适用于教学实验。
 - 文本字段中的 `|` 会被替换为空格，避免破坏持久化格式。
 - 文本文件保存失败时没有完整事务回滚机制。
-- 网络版服务端顺序处理请求，没有实现多线程并发。
 - 网络版客户端每次请求建立一个 TCP 连接，协议简单但结构清晰。

@@ -41,16 +41,16 @@ Then start one or more clients:
 The server also accepts optional arguments for automated tests:
 
 ```powershell
-.\server.exe 5051 10 tests\data_basic
+.\server.exe 5051 20 tests\data_basic
 ```
 
 This listens on port `5051`, exits after 10 requests and stores data under `tests\data_basic`.
 
 ## Protocol
 
-The protocol is one text line per TCP connection.
+The application payload is still a compact text message, but TCP transport uses a 4-byte network-order length prefix before each payload. This avoids TCP sticky-packet and split-packet issues.
 
-Request format:
+Payload request format:
 
 ```text
 ACTION|key=value|key=value
@@ -64,6 +64,8 @@ ERR|code=...|message=...
 ```
 
 Field values percent-escape `%`, `|`, `=`, CR and LF.
+
+`LOGIN` returns a `sessionId`. Protected actions should carry `sessionId`; the server also keeps backward-compatible `authUser/authPassword` checks for test clients, but normal clients use sessions.
 
 Important actions:
 
@@ -85,35 +87,37 @@ Important actions:
 - `ADMIN_LIST_USERS`
 - `ADMIN_LIST_COURIERS`
 - `ADMIN_LIST_PARCELS`
+- `LOGOUT`
 
 ## Action Fields
 
 | Action | Required fields | Success fields |
 | --- | --- | --- |
 | `REGISTER_USER` | `username,name,phone,password,address` | `message` |
-| `LOGIN` | `role,username,password` | `message,role,username` |
-| `ADD_COURIER` | `authUser,authPassword,username,name,phone,password` | `message` |
-| `DELETE_COURIER` | `authUser,authPassword,username` | `message` |
-| `RECHARGE_USER` | `authUser,authPassword,amount` | `message,balance` |
-| `QUERY_BALANCE` | `authUser,authPassword,role` | `message,balance` |
-| `CHANGE_PASSWORD` | `authUser,authPassword,oldPassword,newPassword` | `message` |
-| `SEND_PARCEL` | `authUser,authPassword,receiver,description,type,quantity` | `message,parcelId,fee` |
-| `ASSIGN_COURIER` | `authUser,authPassword,parcelId,courier` | `message` |
-| `LIST_PENDING_PICKUP` | `authUser,authPassword` | `message,count,data` |
-| `COURIER_PICKUP` | `authUser,authPassword,parcelId` | `message,commission` |
-| `LIST_UNSIGNED` | `authUser,authPassword` | `message,count,data` |
-| `SIGN_PARCEL` | `authUser,authPassword,parcelId` | `message` |
-| `LIST_USER_PARCELS` | `authUser,authPassword,direction` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
-| `LIST_COURIER_TASKS` | `authUser,authPassword` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
-| `ADMIN_LIST_USERS` | `authUser,authPassword` | `message,count,data` |
-| `ADMIN_LIST_COURIERS` | `authUser,authPassword` | `message,count,data` |
-| `ADMIN_LIST_PARCELS` | `authUser,authPassword` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
+| `LOGIN` | `role,username,password` | `message,role,username,sessionId` |
+| `ADD_COURIER` | `sessionId,username,name,phone,password` | `message` |
+| `DELETE_COURIER` | `sessionId,username` | `message` |
+| `RECHARGE_USER` | `sessionId,amount` | `message,balance` |
+| `QUERY_BALANCE` | `sessionId,role` | `message,balance` |
+| `CHANGE_PASSWORD` | `sessionId,oldPassword,newPassword` | `message` |
+| `SEND_PARCEL` | `sessionId,receiver,description,type,quantity` | `message,parcelId,fee` |
+| `ASSIGN_COURIER` | `sessionId,parcelId,courier` | `message` |
+| `LIST_PENDING_PICKUP` | `sessionId` | `message,count,data` |
+| `COURIER_PICKUP` | `sessionId,parcelId` | `message,commission` |
+| `LIST_UNSIGNED` | `sessionId` | `message,count,data` |
+| `SIGN_PARCEL` | `sessionId,parcelId` | `message` |
+| `LIST_USER_PARCELS` | `sessionId,direction` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
+| `LIST_COURIER_TASKS` | `sessionId` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
+| `ADMIN_LIST_USERS` | `sessionId` | `message,count,data` |
+| `ADMIN_LIST_COURIERS` | `sessionId` | `message,count,data` |
+| `ADMIN_LIST_PARCELS` | `sessionId` plus optional `sender,receiver,time,parcelId,status` | `message,count,data` |
+| `LOGOUT` | `sessionId` | `message` |
 
 Role permissions:
 
-- `USER`: `RECHARGE_USER`, `QUERY_BALANCE`, `CHANGE_PASSWORD`, `SEND_PARCEL`, `LIST_UNSIGNED`, `SIGN_PARCEL`, `LIST_USER_PARCELS`.
-- `COURIER`: `QUERY_BALANCE`, `LIST_PENDING_PICKUP`, `COURIER_PICKUP`, `LIST_COURIER_TASKS`.
-- `ADMIN`: `ADD_COURIER`, `DELETE_COURIER`, `ASSIGN_COURIER`, `ADMIN_LIST_USERS`, `ADMIN_LIST_COURIERS`, `ADMIN_LIST_PARCELS`.
+- `USER`: `RECHARGE_USER`, `QUERY_BALANCE`, `CHANGE_PASSWORD`, `SEND_PARCEL`, `LIST_UNSIGNED`, `SIGN_PARCEL`, `LIST_USER_PARCELS`, `LOGOUT`.
+- `COURIER`: `QUERY_BALANCE`, `LIST_PENDING_PICKUP`, `COURIER_PICKUP`, `LIST_COURIER_TASKS`, `LOGOUT`.
+- `ADMIN`: `ADD_COURIER`, `DELETE_COURIER`, `QUERY_BALANCE`, `ASSIGN_COURIER`, `ADMIN_LIST_USERS`, `ADMIN_LIST_COURIERS`, `ADMIN_LIST_PARCELS`, `LOGOUT`.
 
 Important error codes:
 
@@ -146,8 +150,9 @@ History query filters support fuzzy matching. Clients may provide part of a user
 5. Login as courier and pick up the parcel.
 6. Login as receiver and list/sign unsigned parcels.
 
-## Known Limits
+## Robustness Notes
 
-- The server handles one request per TCP connection and processes clients sequentially.
+- The server handles one request per TCP connection. In normal run mode, each accepted client is processed in a detached thread.
+- Shared business state, session data and file writes are protected by a service-level mutex.
 - Passwords are stored as plain text for this teaching assignment.
 - The provided build command targets Windows MinGW by default.

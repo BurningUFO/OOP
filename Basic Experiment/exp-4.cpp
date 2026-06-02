@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <clocale>
 #include <cstdlib>
 #include <ctime>
@@ -6,6 +7,13 @@
 #include <random>
 #include <string>
 #include <windows.h>
+
+/*
+ * 生成 exe:
+ *   g++ "exp-4.cpp" -o "exp-4.exe"
+ * 运行:
+ *   .\exp-4.exe
+ */
 
 using namespace std;
 
@@ -19,7 +27,7 @@ using namespace std;
  * 4. 函数重构：密码生成、合法性检查、反馈输出分别封装，主函数只保留游戏流程。
  * 5. 随机数：使用 random_device、mt19937 和 uniform_int_distribution 生成不重复数字。
  *
- * 线下验收可说明：
+ * 6739
  * - 输入用 string 而不是 int，是为了保留每一位字符并方便判断重复数字。
  * - 当前实现要求首位不能为 0，因此密码是“4 位整数”；如果允许 0123，则应去掉首位检查。
  */
@@ -73,6 +81,11 @@ string generatePassword() {
 
     random_device rd;
     mt19937 gen(rd());
+
+    //把上面两行注释掉，
+    // 再取消注释下面这一句，改用当前时间作为随机种子。
+    // mt19937 gen(static_cast<unsigned int>(chrono::steady_clock::now().time_since_epoch().count()));
+
     uniform_int_distribution<int> firstDigitDist(1, 9);
     uniform_int_distribution<int> otherDigitDist(0, 9);
 

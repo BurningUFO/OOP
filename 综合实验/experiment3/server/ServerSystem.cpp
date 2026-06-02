@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <thread>
 #ifdef _WIN32
 #include <direct.h>
 #include <windows.h>
@@ -94,6 +95,44 @@ bool TextCodec::containsIgnoreCase(const std::string& text, const std::string& k
         loweredKeyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
     return loweredText.find(loweredKeyword) != std::string::npos;
+}
+
+bool TextCodec::isValidPhone(const std::string& phone) {
+    if (phone.size() < 5 || phone.size() > 20) {
+        return false;
+    }
+    bool hasDigit = false;
+    for (char ch : phone) {
+        unsigned char value = static_cast<unsigned char>(ch);
+        if (std::isdigit(value)) {
+            hasDigit = true;
+        } else if (ch != '+' && ch != '-' && ch != ' ') {
+            return false;
+        }
+    }
+    return hasDigit;
+}
+
+std::string TextCodec::normalizePhone(const std::string& phone) {
+    std::string normalized;
+    for (char ch : phone) {
+        if (ch != '-' && ch != ' ') {
+            normalized.push_back(ch);
+        }
+    }
+    return normalized;
+}
+
+bool TextCodec::isValidPassword(const std::string& password) {
+    return password.size() >= 4 && password.size() <= 32;
+}
+
+bool TextCodec::isValidAmount(double amount) {
+    return std::isfinite(amount) && amount > 0.0 && amount <= 1000000.0;
+}
+
+bool TextCodec::isValidText(const std::string& value, std::size_t maxLength) {
+    return !value.empty() && value.size() <= maxLength;
 }
 
 std::string Clock::now() {
@@ -677,6 +716,21 @@ const Courier* DataStore::findCourier(const std::string& username) const {
     return nullptr;
 }
 
+bool DataStore::accountPhoneExists(const std::string& phone) const {
+    std::string normalizedPhone = TextCodec::normalizePhone(phone);
+    for (const User& user : users_) {
+        if (TextCodec::normalizePhone(user.phone()) == normalizedPhone) {
+            return true;
+        }
+    }
+    for (const Courier& courier : couriers_) {
+        if (TextCodec::normalizePhone(courier.phone()) == normalizedPhone) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Parcel* DataStore::findParcel(const std::string& parcelId) {
     for (Parcel& parcel : parcels_) {
         if (parcel.id() == parcelId) {
@@ -724,7 +778,21 @@ int DataStore::nextParcelSequence() const {
     return static_cast<int>(parcels_.size()) + 1;
 }
 
-LogisticsService::LogisticsService(const std::string& dataDir) : store_(dataDir) {}
+SessionRecord::SessionRecord() = default;
+
+SessionRecord::SessionRecord(const std::string& role, const std::string& username)
+    : role_(role), username_(username) {}
+
+const std::string& SessionRecord::role() const {
+    return role_;
+}
+
+const std::string& SessionRecord::username() const {
+    return username_;
+}
+
+LogisticsService::LogisticsService(const std::string& dataDir)
+    : store_(dataDir), nextSessionSerial_(1) {}
 
 Admin* LogisticsService::defaultAdmin() {
     return store_.findAdmin("admin");
@@ -739,7 +807,8 @@ bool LogisticsService::verifyRole(const std::string& role, const std::string& us
     /*
      * 服务端权限校验：
      * 客户端菜单只是用户界面，不能作为安全边界；
-     * 每个需要登录的请求都必须带 authUser/authPassword，服务端按角色重新验证。
+     * 每个需要登录的请求优先携带 sessionId；服务端按会话角色重新验证。
+     * 兼容旧测试客户端时也允许 authUser/authPassword 触发同样的角色校验。
      */
     if (role == "USER") {
         const User* user = store_.findUser(username);
@@ -761,6 +830,32 @@ bool LogisticsService::verifyRole(const std::string& role, const std::string& us
     return false;
 }
 
+std::string LogisticsService::createSessionId(const std::string& role, const std::string& username) {
+    std::ostringstream output;
+    output << role << "-" << username << "-" << Clock::now() << "-" << nextSessionSerial_++;
+    std::string sessionId = TextCodec::sanitize(output.str());
+    sessions_[sessionId] = SessionRecord(role, username);
+    return sessionId;
+}
+
+bool LogisticsService::verifySession(const std::string& requiredRole, const ProtocolMessage& request,
+                                     std::string& username, std::string& error) const {
+    std::map<std::string, SessionRecord>::const_iterator it = sessions_.find(request.field("sessionId"));
+    if (it != sessions_.end() && it->second.role() == requiredRole) {
+        username = it->second.username();
+        return true;
+    }
+    if (request.hasField("sessionId")) {
+        error = "会话无效或身份不匹配";
+        return false;
+    }
+    if (verifyRole(requiredRole, request.field("authUser"), request.field("authPassword"), error)) {
+        username = request.field("authUser");
+        return true;
+    }
+    return false;
+}
+
 ProtocolMessage LogisticsService::handleRegisterUser(const ProtocolMessage& request) {
     // 注册不需要登录，但仍要检查字段完整性和用户名唯一性。
     std::string username = request.field("username");
@@ -771,9 +866,22 @@ ProtocolMessage LogisticsService::handleRegisterUser(const ProtocolMessage& requ
     if (username.empty() || name.empty() || phone.empty() || password.empty() || address.empty()) {
         return ProtocolCodec::error("BAD_REQUEST", "用户信息不能为空");
     }
+    if (!TextCodec::isValidText(username, 32) || !TextCodec::isValidText(name, 32) ||
+        !TextCodec::isValidText(address, 120)) {
+        return ProtocolCodec::error("BAD_REQUEST", "用户名、姓名或地址长度不合法");
+    }
+    if (!TextCodec::isValidPhone(phone)) {
+        return ProtocolCodec::error("BAD_REQUEST", "电话格式不合法");
+    }
+    if (!TextCodec::isValidPassword(password)) {
+        return ProtocolCodec::error("BAD_REQUEST", "密码长度应为 4-32 位");
+    }
     if (store_.findUser(username) != nullptr || store_.findCourier(username) != nullptr ||
         store_.findAdmin(username) != nullptr) {
         return ProtocolCodec::error("BAD_REQUEST", "用户名已存在");
+    }
+    if (store_.accountPhoneExists(phone)) {
+        return ProtocolCodec::error("BAD_REQUEST", "手机号已被其他账号绑定");
     }
     store_.addUser(User(username, name, phone, password, 0.0, address));
     if (!store_.saveAll()) {
@@ -784,8 +892,9 @@ ProtocolMessage LogisticsService::handleRegisterUser(const ProtocolMessage& requ
 
 ProtocolMessage LogisticsService::handleAddCourier(const ProtocolMessage& request) {
     std::string authError;
+    std::string adminUsername;
     // 添加快递员属于管理员权限，必须先认证 ADMIN。
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::string username = request.field("username");
@@ -795,9 +904,21 @@ ProtocolMessage LogisticsService::handleAddCourier(const ProtocolMessage& reques
     if (username.empty() || name.empty() || phone.empty() || password.empty()) {
         return ProtocolCodec::error("BAD_REQUEST", "快递员信息不能为空");
     }
+    if (!TextCodec::isValidText(username, 32) || !TextCodec::isValidText(name, 32)) {
+        return ProtocolCodec::error("BAD_REQUEST", "快递员用户名或姓名长度不合法");
+    }
+    if (!TextCodec::isValidPhone(phone)) {
+        return ProtocolCodec::error("BAD_REQUEST", "快递员电话格式不合法");
+    }
+    if (!TextCodec::isValidPassword(password)) {
+        return ProtocolCodec::error("BAD_REQUEST", "快递员密码长度应为 4-32 位");
+    }
     if (store_.findUser(username) != nullptr || store_.findCourier(username) != nullptr ||
         store_.findAdmin(username) != nullptr) {
         return ProtocolCodec::error("BAD_REQUEST", "用户名已存在");
+    }
+    if (store_.accountPhoneExists(phone)) {
+        return ProtocolCodec::error("BAD_REQUEST", "手机号已被其他账号绑定");
     }
     store_.addCourier(Courier(username, name, phone, password, 0.0));
     if (!store_.saveAll()) {
@@ -806,7 +927,7 @@ ProtocolMessage LogisticsService::handleAddCourier(const ProtocolMessage& reques
     return ProtocolCodec::ok("快递员添加成功");
 }
 
-ProtocolMessage LogisticsService::handleLogin(const ProtocolMessage& request) const {
+ProtocolMessage LogisticsService::handleLogin(const ProtocolMessage& request) {
     std::string error;
     if (!verifyRole(request.field("role"), request.field("username"), request.field("password"), error)) {
         return ProtocolCodec::error("AUTH_FAILED", error);
@@ -814,22 +935,23 @@ ProtocolMessage LogisticsService::handleLogin(const ProtocolMessage& request) co
     ProtocolMessage response = ProtocolCodec::ok("登录成功");
     response.setField("role", request.field("role"));
     response.setField("username", request.field("username"));
+    response.setField("sessionId", createSessionId(request.field("role"), request.field("username")));
     return response;
 }
 
 ProtocolMessage LogisticsService::handleSendParcel(const ProtocolMessage& request) {
     std::string authError;
+    std::string sender;
     // 发件必须由普通用户发起，服务端用 authUser 作为真正发件人，不能信任客户端另传 sender。
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("USER", request, sender, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
-    std::string sender = request.field("authUser");
     std::string receiver = request.field("receiver");
     std::string description = request.field("description");
     std::string type = request.field("type");
     double quantity = 0.0;
-    if (!TextCodec::parseDouble(request.field("quantity"), quantity) || quantity <= 0.0) {
-        return ProtocolCodec::error("BAD_REQUEST", "重量或本数必须大于 0");
+    if (!TextCodec::parseDouble(request.field("quantity"), quantity) || !TextCodec::isValidAmount(quantity)) {
+        return ProtocolCodec::error("BAD_REQUEST", "重量或本数必须大于 0 且不超过 1000000");
     }
     // 图书按本数计费，所以必须是正整数。
     if (request.field("type") == "BOOK" && std::floor(quantity) != quantity) {
@@ -842,8 +964,8 @@ ProtocolMessage LogisticsService::handleSendParcel(const ProtocolMessage& reques
     if (store_.findUser(receiver) == nullptr) {
         return ProtocolCodec::error("NOT_FOUND", "收件人不存在");
     }
-    if (description.empty()) {
-        return ProtocolCodec::error("BAD_REQUEST", "物品描述不能为空");
+    if (!TextCodec::isValidText(description, 120)) {
+        return ProtocolCodec::error("BAD_REQUEST", "物品描述不能为空，且不能超过 120 个字符");
     }
     // 多态计费：具体类型由协议字段 type 决定，业务层统一通过 Item::getPrice() 计算。
     std::unique_ptr<Item> item = ItemFactory::create(type, description, quantity);
@@ -874,14 +996,15 @@ ProtocolMessage LogisticsService::handleSendParcel(const ProtocolMessage& reques
 
 ProtocolMessage LogisticsService::handleRechargeUser(const ProtocolMessage& request) {
     std::string authError;
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string username;
+    if (!verifySession("USER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     double amount = 0.0;
-    if (!TextCodec::parseDouble(request.field("amount"), amount) || amount <= 0.0) {
-        return ProtocolCodec::error("BAD_REQUEST", "充值金额必须大于 0");
+    if (!TextCodec::parseDouble(request.field("amount"), amount) || !TextCodec::isValidAmount(amount)) {
+        return ProtocolCodec::error("BAD_REQUEST", "充值金额必须大于 0，且不能超过 1000000.00 元");
     }
-    User* user = store_.findUser(request.field("authUser"));
+    User* user = store_.findUser(username);
     if (user == nullptr) {
         return ProtocolCodec::error("NOT_FOUND", "用户不存在");
     }
@@ -897,20 +1020,21 @@ ProtocolMessage LogisticsService::handleRechargeUser(const ProtocolMessage& requ
 
 ProtocolMessage LogisticsService::handleChangePassword(const ProtocolMessage& request) {
     std::string authError;
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string username;
+    if (!verifySession("USER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::string oldPassword = request.field("oldPassword");
     std::string newPassword = request.field("newPassword");
-    User* user = store_.findUser(request.field("authUser"));
+    User* user = store_.findUser(username);
     if (user == nullptr) {
         return ProtocolCodec::error("NOT_FOUND", "用户不存在");
     }
     if (!user->checkPassword(oldPassword)) {
         return ProtocolCodec::error("AUTH_FAILED", "原密码错误");
     }
-    if (newPassword.empty()) {
-        return ProtocolCodec::error("BAD_REQUEST", "新密码不能为空");
+    if (!TextCodec::isValidPassword(newPassword)) {
+        return ProtocolCodec::error("BAD_REQUEST", "新密码长度应为 4-32 位");
     }
     user->changePassword(newPassword);
     if (!store_.saveAll()) {
@@ -922,11 +1046,12 @@ ProtocolMessage LogisticsService::handleChangePassword(const ProtocolMessage& re
 ProtocolMessage LogisticsService::handleQueryBalance(const ProtocolMessage& request) const {
     std::string role = request.field("role");
     std::string authError;
+    std::string username;
     if (role == "USER") {
-        if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+        if (!verifySession("USER", request, username, authError)) {
             return ProtocolCodec::error("PERMISSION_DENIED", authError);
         }
-        const User* user = store_.findUser(request.field("authUser"));
+        const User* user = store_.findUser(username);
         if (user == nullptr) {
             return ProtocolCodec::error("NOT_FOUND", "用户不存在");
         }
@@ -935,10 +1060,10 @@ ProtocolMessage LogisticsService::handleQueryBalance(const ProtocolMessage& requ
         return response;
     }
     if (role == "COURIER") {
-        if (!verifyRole("COURIER", request.field("authUser"), request.field("authPassword"), authError)) {
+        if (!verifySession("COURIER", request, username, authError)) {
             return ProtocolCodec::error("PERMISSION_DENIED", authError);
         }
-        const Courier* courier = store_.findCourier(request.field("authUser"));
+        const Courier* courier = store_.findCourier(username);
         if (courier == nullptr) {
             return ProtocolCodec::error("NOT_FOUND", "快递员不存在");
         }
@@ -946,12 +1071,25 @@ ProtocolMessage LogisticsService::handleQueryBalance(const ProtocolMessage& requ
         response.setField("balance", TextCodec::formatMoney(courier->balance()));
         return response;
     }
-    return ProtocolCodec::error("BAD_REQUEST", "身份必须为 USER 或 COURIER");
+    if (role == "ADMIN") {
+        if (!verifySession("ADMIN", request, username, authError)) {
+            return ProtocolCodec::error("PERMISSION_DENIED", authError);
+        }
+        const Admin* admin = store_.findAdmin(username);
+        if (admin == nullptr) {
+            return ProtocolCodec::error("NOT_FOUND", "管理员不存在");
+        }
+        ProtocolMessage response = ProtocolCodec::ok("公司账户余额查询成功");
+        response.setField("balance", TextCodec::formatMoney(admin->balance()));
+        return response;
+    }
+    return ProtocolCodec::error("BAD_REQUEST", "身份必须为 USER、COURIER 或 ADMIN");
 }
 
 ProtocolMessage LogisticsService::handleDeleteCourier(const ProtocolMessage& request) {
     std::string authError;
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string adminUsername;
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::string username = request.field("username");
@@ -974,15 +1112,16 @@ ProtocolMessage LogisticsService::handleDeleteCourier(const ProtocolMessage& req
 
 ProtocolMessage LogisticsService::handleListUserParcels(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string username;
+    if (!verifySession("USER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::string direction = request.field("direction");
     std::ostringstream data;
     int count = 0;
     for (const Parcel& parcel : store_.parcels()) {
-        bool owned = direction == "SENT" ? parcel.sender() == request.field("authUser")
-            : parcel.receiver() == request.field("authUser");
+        bool owned = direction == "SENT" ? parcel.sender() == username
+            : parcel.receiver() == username;
         if (owned && parcel.matches(request.field("sender"), request.field("receiver"),
                                    request.field("time"), request.field("parcelId"),
                                    request.field("status"))) {
@@ -1001,13 +1140,14 @@ ProtocolMessage LogisticsService::handleListUserParcels(const ProtocolMessage& r
 
 ProtocolMessage LogisticsService::handleListCourierTasks(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("COURIER", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string username;
+    if (!verifySession("COURIER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
     int count = 0;
     for (const Parcel& parcel : store_.parcels()) {
-        if (parcel.courier() == request.field("authUser") &&
+        if (parcel.courier() == username &&
             parcel.matches(request.field("sender"), request.field("receiver"),
                            request.field("time"), request.field("parcelId"),
                            request.field("status"))) {
@@ -1026,7 +1166,8 @@ ProtocolMessage LogisticsService::handleListCourierTasks(const ProtocolMessage& 
 
 ProtocolMessage LogisticsService::handleAdminListUsers(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string adminUsername;
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
@@ -1048,7 +1189,8 @@ ProtocolMessage LogisticsService::handleAdminListUsers(const ProtocolMessage& re
 
 ProtocolMessage LogisticsService::handleAdminListCouriers(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string adminUsername;
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
@@ -1069,7 +1211,8 @@ ProtocolMessage LogisticsService::handleAdminListCouriers(const ProtocolMessage&
 
 ProtocolMessage LogisticsService::handleAdminListParcels(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string adminUsername;
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
@@ -1093,13 +1236,14 @@ ProtocolMessage LogisticsService::handleAdminListParcels(const ProtocolMessage& 
 
 ProtocolMessage LogisticsService::handleListPendingPickup(const ProtocolMessage& request) const {
     std::string authError;
-    if (!verifyRole("COURIER", request.field("authUser"), request.field("authPassword"), authError)) {
+    std::string username;
+    if (!verifySession("COURIER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
     int count = 0;
     for (const Parcel& parcel : store_.parcels()) {
-        if (parcel.courier() == request.field("authUser") && parcel.isPendingPickup()) {
+        if (parcel.courier() == username && parcel.isPendingPickup()) {
             if (count > 0) {
                 data << "\n";
             }
@@ -1115,8 +1259,9 @@ ProtocolMessage LogisticsService::handleListPendingPickup(const ProtocolMessage&
 
 ProtocolMessage LogisticsService::handleAssignCourier(const ProtocolMessage& request) {
     std::string authError;
+    std::string adminUsername;
     // 分配快递员是管理员操作；服务端检查快递、快递员和状态，防止非法分配。
-    if (!verifyRole("ADMIN", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("ADMIN", request, adminUsername, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     Parcel* parcel = store_.findParcel(request.field("parcelId"));
@@ -1140,11 +1285,12 @@ ProtocolMessage LogisticsService::handleAssignCourier(const ProtocolMessage& req
 
 ProtocolMessage LogisticsService::handleCourierPickup(const ProtocolMessage& request) {
     std::string authError;
+    std::string username;
     // 快递员揽收必须是“当前登录快递员”揽收“分配给自己”的待揽收快递。
-    if (!verifyRole("COURIER", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("COURIER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
-    Courier* courier = store_.findCourier(request.field("authUser"));
+    Courier* courier = store_.findCourier(username);
     Parcel* parcel = store_.findParcel(request.field("parcelId"));
     Admin* admin = defaultAdmin();
     if (courier == nullptr) {
@@ -1176,14 +1322,15 @@ ProtocolMessage LogisticsService::handleCourierPickup(const ProtocolMessage& req
 
 ProtocolMessage LogisticsService::handleListUnsigned(const ProtocolMessage& request) const {
     std::string authError;
+    std::string username;
     // 用户只能查看自己作为收件人的待签收快递。
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("USER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     std::ostringstream data;
     int count = 0;
     for (const Parcel& parcel : store_.parcels()) {
-        if (parcel.receiver() == request.field("authUser") && parcel.isPendingSign()) {
+        if (parcel.receiver() == username && parcel.isPendingSign()) {
             if (count > 0) {
                 data << "\n";
             }
@@ -1199,15 +1346,16 @@ ProtocolMessage LogisticsService::handleListUnsigned(const ProtocolMessage& requ
 
 ProtocolMessage LogisticsService::handleSignParcel(const ProtocolMessage& request) {
     std::string authError;
+    std::string username;
     // 签收同样在服务端校验：必须属于当前用户，且状态必须是 PENDING_SIGN。
-    if (!verifyRole("USER", request.field("authUser"), request.field("authPassword"), authError)) {
+    if (!verifySession("USER", request, username, authError)) {
         return ProtocolCodec::error("PERMISSION_DENIED", authError);
     }
     Parcel* parcel = store_.findParcel(request.field("parcelId"));
     if (parcel == nullptr) {
         return ProtocolCodec::error("NOT_FOUND", "快递不存在");
     }
-    if (parcel->receiver() != request.field("authUser") || !parcel->isPendingSign()) {
+    if (parcel->receiver() != username || !parcel->isPendingSign()) {
         return ProtocolCodec::error("INVALID_STATE", "该快递不属于当前用户或不是待签收状态");
     }
     if (!parcel->sign(Clock::now())) {
@@ -1219,7 +1367,17 @@ ProtocolMessage LogisticsService::handleSignParcel(const ProtocolMessage& reques
     return ProtocolCodec::ok("快递签收成功");
 }
 
+ProtocolMessage LogisticsService::handleLogout(const ProtocolMessage& request) {
+    std::map<std::string, SessionRecord>::iterator it = sessions_.find(request.field("sessionId"));
+    if (it == sessions_.end()) {
+        return ProtocolCodec::error("AUTH_FAILED", "会话不存在或已退出");
+    }
+    sessions_.erase(it);
+    return ProtocolCodec::ok("退出登录成功");
+}
+
 ProtocolMessage LogisticsService::handle(const ProtocolMessage& request) {
+    std::lock_guard<std::mutex> guard(mutex_);
     // 请求分发中心：根据 ACTION 调用对应处理函数。
     // 每个处理函数返回统一的 ProtocolMessage，最终由 ServerApplication 编码发送给客户端。
     if (request.action() == "REGISTER_USER") {
@@ -1276,6 +1434,9 @@ ProtocolMessage LogisticsService::handle(const ProtocolMessage& request) {
     if (request.action() == "SIGN_PARCEL") {
         return handleSignParcel(request);
     }
+    if (request.action() == "LOGOUT") {
+        return handleLogout(request);
+    }
     if (request.action() == "QUIT") {
         return ProtocolCodec::ok("再见");
     }
@@ -1286,21 +1447,21 @@ ServerApplication::ServerApplication(int port, int maxConnections, const std::st
     : port_(port), maxConnections_(maxConnections), service_(dataDir) {}
 
 void ServerApplication::handleClient(TcpSocket& client) {
-    std::string line;
-    // 每个 TCP 连接只读取一行请求；读取失败时返回 NETWORK_ERROR。
-    if (!client.receiveLine(line)) {
-        client.sendLine(ProtocolCodec::encode(ProtocolCodec::error("NETWORK_ERROR", "failed to read request")));
+    std::string payload;
+    // 每个 TCP 连接读取一条带长度前缀的请求；读取失败时返回 NETWORK_ERROR。
+    if (!client.receiveMessage(payload)) {
+        client.sendMessage(ProtocolCodec::encode(ProtocolCodec::error("NETWORK_ERROR", "failed to read request")));
         return;
     }
     ProtocolMessage request;
     std::string error;
-    if (!ProtocolCodec::decode(line, request, error)) {
-        client.sendLine(ProtocolCodec::encode(ProtocolCodec::error("BAD_REQUEST", error)));
+    if (!ProtocolCodec::decode(payload, request, error)) {
+        client.sendMessage(ProtocolCodec::encode(ProtocolCodec::error("BAD_REQUEST", error)));
         return;
     }
     // 解码成功后交给业务服务处理。客户端每次菜单操作新建连接，因此这里处理完即可返回。
     ProtocolMessage response = service_.handle(request);
-    client.sendLine(ProtocolCodec::encode(response));
+    client.sendMessage(ProtocolCodec::encode(response));
 }
 
 int ServerApplication::run() {
@@ -1332,7 +1493,14 @@ int ServerApplication::run() {
             std::cout << "接收客户端连接失败：" << error << '\n';
             continue;
         }
-        handleClient(client);
+        if (maxConnections_ > 0) {
+            handleClient(client);
+        } else {
+            std::thread worker([this, movedClient = std::move(client)]() mutable {
+                handleClient(movedClient);
+            });
+            worker.detach();
+        }
         ++handled;
     }
     server.close();

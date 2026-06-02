@@ -1,0 +1,4 @@
+# users.txt - 用户信息表
+# 字段: username|name|phone|password|balance|address
+user01|user|112233|user01|340.00|beijing
+user02|user|223344|user02|0.00|shanghai

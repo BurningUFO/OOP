@@ -29,6 +29,18 @@ int main() {
         std::cout << "register alice failed: " << message << '\n';
         return 1;
     }
+    if (system.registerUser("alice", "Alice2", "10009", "pass1", "Address A", message)) {
+        std::cout << "duplicate username accepted\n";
+        return 1;
+    }
+    if (system.registerUser("badphone", "Bad", "abc", "pass1", "Address X", message)) {
+        std::cout << "invalid phone accepted\n";
+        return 1;
+    }
+    if (system.registerUser("samephone", "SamePhone", "100-01", "pass1", "Address X", message)) {
+        std::cout << "duplicate phone accepted\n";
+        return 1;
+    }
     if (!system.registerUser("bob", "Bob", "10002", "pass2", "Address B", message)) {
         std::cout << "register bob failed: " << message << '\n';
         return 1;
@@ -42,6 +54,14 @@ int main() {
         std::cout << "recharge failed: " << message << '\n';
         return 1;
     }
+    if (system.recharge("alice", -1.0, message)) {
+        std::cout << "negative recharge accepted\n";
+        return 1;
+    }
+    if (system.sendParcel("alice", "nobody", "book", parcelId, message)) {
+        std::cout << "missing receiver accepted\n";
+        return 1;
+    }
     if (!system.sendParcel("alice", "bob", "book", parcelId, message)) {
         std::cout << "send failed: " << message << '\n';
         return 1;
@@ -53,6 +73,10 @@ int main() {
     }
     if (!system.signParcels("bob", std::vector<std::string>{parcelId}, message)) {
         std::cout << "sign failed: " << message << '\n';
+        return 1;
+    }
+    if (system.signParcels("bob", std::vector<std::string>{parcelId}, message)) {
+        std::cout << "duplicate sign accepted\n";
         return 1;
     }
     if (system.pendingParcelsFor("bob").size() != 0) {

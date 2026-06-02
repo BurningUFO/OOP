@@ -6,6 +6,13 @@
 #include <string>
 #include <windows.h>
 
+/*
+ * 生成 exe:
+ *   g++ "exp-2.2.cpp" -o "exp-2.2.exe"
+ * 运行:
+ *   .\exp-2.2.exe
+ */
+
 using namespace std;
 
 /*
@@ -49,7 +56,7 @@ public:
     }
 
     // 拷贝构造：用已有对象创建新对象时调用。
-    // 关键点是不能直接 data = other.data，否则两个对象会指向同一块内存。
+    // 关键点是不能直接 data = other.data，否则两个对象会指向同一块内存(深拷贝)。
     Vector(const Vector& other) : size(other.size), data(nullptr) {
         if (size > 0) {
             data = new int[size];

@@ -1,2 +1,5 @@
+# users.txt - 用户信息表
+# 字段: username|name|phone|password|balance|address
 1|1|1|1|0.00|1
 ufo|young|123456|123456|9988.00|北京市
+young|yang|123456|yang|135.00|beijing

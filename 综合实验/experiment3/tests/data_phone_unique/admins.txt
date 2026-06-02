@@ -1,0 +1,3 @@
+# admins.txt - 管理员信息表
+# 字段: username|name|password|balance
+admin|LogisticsAdmin|admin123|5.00

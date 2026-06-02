@@ -1,2 +1,6 @@
 # couriers.txt - 快递员信息表
 # 字段: username|name|phone|password|balance
+sender01|sender|123456|sender01|68.50
+sender02|sender|123455|sender02|0.00
+sender03|sender|123454|sender03|0.00
+sender04|sender|123453|sender04|0.00

@@ -1,1 +1,4 @@
+# parcels.txt - 快递信息表
+# 字段: id|sendTime|receiveTime|sender|receiver|status|description
 E120260518000001|2026-05-18 17:07:43|2026-05-18 17:08:10|ufo|1|SIGNED|这是一个礼物
+E120260601000002|2026-06-01 11:15:12|2026-06-01 11:15:45|young|young|SIGNED|11

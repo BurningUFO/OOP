@@ -1,5 +1,6 @@
 #include "Protocol.hpp"
 
+#include <cstring>
 #include <sstream>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -19,9 +20,9 @@ namespace experiment3 {
 /*
  * 协议与 socket 实现说明：
  *
- * 协议层使用“一次连接一行请求，一行响应”的简单模型。
- * 这种设计不是最高性能方案，但结构清楚，适合课程实验展示 CS 架构：
- * client.exe 建立连接 -> sendLine(request) -> server.exe receiveLine() -> 返回 response。
+ * 协议负载仍是 ACTION|key=value 文本，TCP 传输时外层使用 4 字节网络序长度前缀。
+ * 这种设计结构清楚，适合课程实验展示 CS 架构：
+ * client.exe 建立连接 -> sendMessage(request) -> server.exe receiveMessage() -> 返回 response。
  */
 
 ProtocolMessage::ProtocolMessage() = default;
@@ -251,6 +252,73 @@ bool TcpSocket::receiveLine(std::string& line) const {
     }
 }
 
+bool TcpSocket::sendMessage(const std::string& payload) const {
+    const std::size_t maxProtocolPayload = 64 * 1024;
+    if (!valid() || payload.size() > maxProtocolPayload) {
+        return false;
+    }
+    unsigned int length = htonl(static_cast<unsigned int>(payload.size()));
+    std::string frame(sizeof(length), '\0');
+    std::memcpy(&frame[0], &length, sizeof(length));
+    frame += payload;
+    std::size_t sent = 0;
+    while (sent < frame.size()) {
+#ifdef _WIN32
+        int n = send(static_cast<SOCKET>(socket_), frame.c_str() + sent,
+                     static_cast<int>(frame.size() - sent), 0);
+#else
+        int n = send(socket_, frame.c_str() + sent, frame.size() - sent, 0);
+#endif
+        if (n <= 0) {
+            return false;
+        }
+        sent += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+bool TcpSocket::receiveMessage(std::string& payload) const {
+    const std::size_t maxProtocolPayload = 64 * 1024;
+    if (!valid()) {
+        return false;
+    }
+    char header[4] {};
+    std::size_t received = 0;
+    while (received < sizeof(header)) {
+#ifdef _WIN32
+        int n = recv(static_cast<SOCKET>(socket_), header + received,
+                     static_cast<int>(sizeof(header) - received), 0);
+#else
+        int n = recv(socket_, header + received, sizeof(header) - received, 0);
+#endif
+        if (n <= 0) {
+            return false;
+        }
+        received += static_cast<std::size_t>(n);
+    }
+    unsigned int networkLength = 0;
+    std::memcpy(&networkLength, header, sizeof(networkLength));
+    std::size_t length = static_cast<std::size_t>(ntohl(networkLength));
+    if (length > maxProtocolPayload) {
+        return false;
+    }
+    payload.assign(length, '\0');
+    received = 0;
+    while (received < length) {
+#ifdef _WIN32
+        int n = recv(static_cast<SOCKET>(socket_), &payload[0] + received,
+                     static_cast<int>(length - received), 0);
+#else
+        int n = recv(socket_, &payload[0] + received, length - received, 0);
+#endif
+        if (n <= 0) {
+            return false;
+        }
+        received += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
 void TcpSocket::close() {
     if (!valid()) {
         return;
@@ -372,11 +440,11 @@ bool TcpClient::request(const std::string& requestLine, std::string& responseLin
         error = "cannot connect to server";
         return false;
     }
-    if (!connection.sendLine(requestLine)) {
+    if (!connection.sendMessage(requestLine)) {
         error = "send failed";
         return false;
     }
-    if (!connection.receiveLine(responseLine)) {
+    if (!connection.receiveMessage(responseLine)) {
         error = "receive failed";
         return false;
     }

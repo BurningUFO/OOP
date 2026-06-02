@@ -31,12 +31,16 @@ private:
     /** 简化控制台客户端为后续请求暂存的密码。 */
     std::string password_;
 
+    /** 服务端登录成功后返回的会话标识。 */
+    std::string sessionId_;
+
 public:
     /** 创建空会话。 */
     Session();
 
     /** 更新登录状态。 */
-    void login(const std::string& role, const std::string& username, const std::string& password);
+    void login(const std::string& role, const std::string& username,
+               const std::string& password, const std::string& sessionId);
 
     /** 清空登录状态。 */
     void logout();
@@ -52,6 +56,9 @@ public:
 
     /** 返回当前密码。 */
     const std::string& password() const;
+
+    /** 返回服务端会话标识。 */
+    const std::string& sessionId() const;
 };
 
 /**
